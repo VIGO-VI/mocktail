@@ -19,6 +19,7 @@
 #include "mocktail/graphics/android_vulkan_wsi_adapter.h"
 #include "mocktail/graphics/present_mode_policy.h"
 #include "mocktail/graphics/vulkan_etc2_emulation.h"
+#include "mocktail/graphics/vulkan_present_pacing.h"
 #include "mocktail/graphics/vulkan_swapchain_policy.h"
 #include "mocktail/graphics/vulkan_text_overlay_compositor.h"
 #include "mocktail/platform/platform_runtime.h"
@@ -184,6 +185,7 @@ struct AdapterState {
   std::atomic<PFN_vkGetDeviceProcAddr> host_get_device_proc_addr{nullptr};
   std::vector<DeviceDispatch> device_dispatches;
   std::vector<VkInstance> surface_maintenance_instances;
+  std::vector<VkInstance> surface_capabilities2_instances;
   std::vector<QueueBinding> queue_bindings;
   std::vector<CommandBufferBinding> command_buffer_bindings;
   PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR host_surface_capabilities =
@@ -192,6 +194,7 @@ struct AdapterState {
       nullptr;
   VkInstance latest_instance = VK_NULL_HANDLE;
   size_t active_instance_count = 0;
+  mocktail::graphics::VulkanPresentPacing present_pacing;
   mocktail::graphics::VulkanTextOverlayCompositor text_overlay;
   mocktail::graphics::VulkanEtc2Emulation etc2;
   std::atomic<NotePresentFn> note_present{nullptr};
@@ -1127,8 +1130,8 @@ FpsWaitTrace& QueueIdleWaitTrace() {
 VkResult VKAPI_CALL
 ObservedHostQueuePresent(VkQueue queue, const VkPresentInfoKHR* present_info) {
   AdapterState& state = State();
-  const PFN_vkQueuePresentKHR host_present =
-      HostDispatchForQueue(queue).queue_present;
+  const auto& dispatch = HostDispatchForQueue(queue);
+  const PFN_vkQueuePresentKHR host_present = dispatch.queue_present;
   if (host_present == nullptr) {
     return VK_ERROR_INITIALIZATION_FAILED;
   }
@@ -1139,7 +1142,8 @@ ObservedHostQueuePresent(VkQueue queue, const VkPresentInfoKHR* present_info) {
   }
   const bool fps_trace = FpsTraceEnabled();
   const std::uint64_t present_start_ns = fps_trace ? MonotonicNanos() : 0;
-  const VkResult result = host_present(queue, present_info);
+  const VkResult result = state.present_pacing.QueuePresent(
+      queue, dispatch.device, present_info, host_present);
   if (fps_trace) {
     PresentWaitTrace().Record(present_start_ns);
   }
@@ -1256,6 +1260,10 @@ vkCreateInstance(const VkInstanceCreateInfo* create_info,
       }
     }
   }
+  const bool surface_capabilities2 =
+      std::find(translated.begin(), translated.end(),
+                VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME) !=
+      translated.end();
   std::vector<const char*> translated_names;
   translated_names.reserve(translated.size());
   for (const std::string& extension : translated) {
@@ -1297,6 +1305,9 @@ vkCreateInstance(const VkInstanceCreateInfo* create_info,
     if (surface_maintenance) {
       state.surface_maintenance_instances.push_back(*instance);
     }
+    if (surface_capabilities2) {
+      state.surface_capabilities2_instances.push_back(*instance);
+    }
     state.host_get_device_proc_addr.store(
         reinterpret_cast<PFN_vkGetDeviceProcAddr>(
             state.host_get_instance_proc_addr(*instance, "vkGetDeviceProcAddr")),
@@ -1323,6 +1334,10 @@ vkDestroyInstance(VkInstance instance, const VkAllocationCallbacks* allocator) {
   auto& maintenance = state.surface_maintenance_instances;
   maintenance.erase(std::remove(maintenance.begin(), maintenance.end(), instance),
                       maintenance.end());
+  auto& caps2_instances = state.surface_capabilities2_instances;
+  caps2_instances.erase(
+      std::remove(caps2_instances.begin(), caps2_instances.end(), instance),
+      caps2_instances.end());
   if (state.active_instance_count != 0) {
     --state.active_instance_count;
   }
@@ -1472,6 +1487,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(
   }
   VkInstance instance = VK_NULL_HANDLE;
   bool surface_maintenance = false;
+  bool surface_capabilities2 = false;
   PFN_vkGetInstanceProcAddr host_get_instance_proc_addr = nullptr;
   PFN_vkGetDeviceProcAddr host_get_device_proc_addr = nullptr;
   {
@@ -1482,6 +1498,10 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(
         std::find(state.surface_maintenance_instances.begin(),
                   state.surface_maintenance_instances.end(), instance) !=
         state.surface_maintenance_instances.end();
+    surface_capabilities2 =
+        std::find(state.surface_capabilities2_instances.begin(),
+                  state.surface_capabilities2_instances.end(), instance) !=
+        state.surface_capabilities2_instances.end();
     host_get_instance_proc_addr = state.host_get_instance_proc_addr;
     host_get_device_proc_addr =
         state.host_get_device_proc_addr.load(std::memory_order_acquire);
@@ -1560,8 +1580,26 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(
     }
   }
 
-  const VkResult result =
-      host_create(physical_device, &host_info, allocator, device);
+  const auto host_enum_device_extensions =
+      reinterpret_cast<PFN_vkEnumerateDeviceExtensionProperties>(
+          HostInstanceProc(instance, "vkEnumerateDeviceExtensionProperties"));
+  auto host_get_features2_for_pacing =
+      reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures2>(
+          HostInstanceProc(instance, "vkGetPhysicalDeviceFeatures2"));
+  if (host_get_features2_for_pacing == nullptr) {
+    host_get_features2_for_pacing =
+        reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures2>(
+            HostInstanceProc(instance, "vkGetPhysicalDeviceFeatures2KHR"));
+  }
+  mocktail::graphics::DevicePacingNegotiation pacing_negotiation;
+  State().present_pacing.PrepareDeviceCreateInfo(
+      physical_device, host_info, surface_capabilities2,
+      enabled.vulkan12.timelineSemaphore == VK_TRUE,
+      host_enum_device_extensions, host_get_features2_for_pacing,
+      &pacing_negotiation);
+
+  const VkResult result = host_create(
+      physical_device, &pacing_negotiation.host_info, allocator, device);
   if (requested_features2 != nullptr) {
     requested_features2->features.textureCompressionETC2 =
         requested_features2_etc2;
@@ -1576,14 +1614,20 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(
   surface_queries.capabilities =
       reinterpret_cast<PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR>(
           HostInstanceProc(instance, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR"));
+  const auto host_get_surface_capabilities2 =
+      surface_capabilities2
+          ? reinterpret_cast<PFN_vkGetPhysicalDeviceSurfaceCapabilities2KHR>(
+                HostInstanceProc(instance,
+                                 "vkGetPhysicalDeviceSurfaceCapabilities2KHR"))
+          : nullptr;
   if (surface_maintenance) {
-    surface_queries.mode_capabilities =
-        reinterpret_cast<PFN_vkGetPhysicalDeviceSurfaceCapabilities2KHR>(
-            HostInstanceProc(instance,
-                             "vkGetPhysicalDeviceSurfaceCapabilities2KHR"));
+    surface_queries.mode_capabilities = host_get_surface_capabilities2;
   }
   RegisterHostDeviceDispatch(*device, physical_device,
                              host_get_device_proc_addr, surface_queries);
+  State().present_pacing.RegisterDevice(
+      *device, physical_device, pacing_negotiation, host_get_device_proc_addr,
+      host_get_surface_capabilities2);
   VkPhysicalDeviceMemoryProperties memory_properties{};
   if (const auto host_memory_properties =
           reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(
@@ -1650,6 +1694,7 @@ VKAPI_ATTR void VKAPI_CALL
 vkDestroyDevice(VkDevice device, const VkAllocationCallbacks* allocator) {
   const auto host_destroy = reinterpret_cast<PFN_vkDestroyDevice>(
       HostDeviceProc(device, "vkDestroyDevice"));
+  State().present_pacing.DestroyDevice(device);
   State().text_overlay.DestroyDevice(device);
   State().etc2.DestroyDevice(device);
   if (host_destroy != nullptr) {
@@ -1713,11 +1758,15 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateSwapchainKHR(
       return selected;
     }
   }
+  mocktail::graphics::SwapchainPacingSetup pacing_setup;
+  State().present_pacing.PrepareSwapchainCreateInfo(device, &host_info,
+                                                    &pacing_setup);
   const VkResult result =
       host_create(device, &host_info, allocator, swapchain);
   if (result != VK_SUCCESS) {
     return result;
   }
+  State().present_pacing.RegisterSwapchain(device, *swapchain, pacing_setup);
   const auto host_get_images = reinterpret_cast<PFN_vkGetSwapchainImagesKHR>(
       HostDeviceProc(device, "vkGetSwapchainImagesKHR"));
   std::uint32_t image_count = 0;
@@ -1750,6 +1799,7 @@ vkDestroySwapchainKHR(VkDevice device, VkSwapchainKHR swapchain,
                       const VkAllocationCallbacks* allocator) {
   const auto host_destroy = reinterpret_cast<PFN_vkDestroySwapchainKHR>(
       HostDeviceProc(device, "vkDestroySwapchainKHR"));
+  State().present_pacing.DestroySwapchain(device, swapchain);
   State().text_overlay.DestroySwapchain(device, swapchain);
   if (host_destroy != nullptr) {
     host_destroy(device, swapchain, allocator);
@@ -1766,6 +1816,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkAcquireNextImageKHR(
     observation.SetResult(VK_ERROR_INITIALIZATION_FAILED);
     return VK_ERROR_INITIALIZATION_FAILED;
   }
+  State().present_pacing.BeforeAcquireNextImage(device, swapchain);
   const bool fps_trace = FpsTraceEnabled();
   const std::uint64_t acquire_start_ns = fps_trace ? MonotonicNanos() : 0;
   const VkResult host_result = host_acquire(
@@ -1795,6 +1846,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkAcquireNextImage2KHR(
     observation.SetResult(VK_ERROR_INITIALIZATION_FAILED);
     return VK_ERROR_INITIALIZATION_FAILED;
   }
+  State().present_pacing.BeforeAcquireNextImage(device, acquire_info->swapchain);
   const VkResult host_result =
       host_acquire(device, acquire_info, image_index);
   const VkResult result = NormalizeSwapchainResult(host_result);

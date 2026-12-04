@@ -199,6 +199,16 @@ target_compile_definitions(vulkan_loader_adapter_test PRIVATE
 add_dependencies(vulkan_loader_adapter_test stub_vulkan vulkan_host_fixture)
 mocktail_apply_compile_options(vulkan_loader_adapter_test)
 
+add_executable(vulkan_present_pacing_test
+  vulkan_present_pacing_test.cc
+  ${CMAKE_SOURCE_DIR}/src/graphics/vulkan_present_pacing.cc
+)
+target_include_directories(vulkan_present_pacing_test PRIVATE ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(vulkan_present_pacing_test PRIVATE
+  Vulkan::Headers GTest::gtest_main Threads::Threads
+)
+mocktail_apply_compile_options(vulkan_present_pacing_test)
+
 add_executable(http_client_policy_test http_client_policy_test.cc)
 target_link_libraries(http_client_policy_test PRIVATE
   Mocktail::Runtime
@@ -1002,6 +1012,7 @@ gtest_discover_tests(texture_resample_test)
 gtest_discover_tests(etc2_decoder_test)
 gtest_discover_tests(vulkan_etc2_emulation_test)
 gtest_discover_tests(vulkan_loader_adapter_test)
+gtest_discover_tests(vulkan_present_pacing_test)
 gtest_discover_tests(http_client_policy_test)
 gtest_discover_tests(http_client_spin_guard_test)
 gtest_discover_tests(crash_report_policy_test)
