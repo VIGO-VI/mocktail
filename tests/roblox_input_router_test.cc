@@ -191,22 +191,36 @@ TEST(RobloxInputMappingTest, MapsSdlUsbKeysToLinuxAndAndroidCodes) {
 
 TEST(SurfaceCoordinateTransformTest,
      MapsBetweenHostLogicalAndGuestPhysicalSurfaceCoordinates) {
-  const platform::SurfaceCoordinateTransform retina = {1280, 720, 2560, 1440,
-                                                       2.0F};
+  const platform::SurfaceCoordinateTransform retina = {1280, 720, 2560, 1440};
   ASSERT_TRUE(retina.valid());
   EXPECT_EQ(retina.rounded_guest_width(), 2560);
   EXPECT_EQ(retina.rounded_guest_height(), 1440);
   EXPECT_FLOAT_EQ(retina.HostLogicalToGuestX(321.0F), 642.0F);
   EXPECT_FLOAT_EQ(retina.GuestToHostLogicalY(246.0F), 123.0F);
 
-  const platform::SurfaceCoordinateTransform x11 = {1624, 811, 1624, 811,
-                                                    1.0F};
+  const platform::SurfaceCoordinateTransform x11 = {1624, 811, 1624, 811};
   const float host_x = x11.GuestToHostLogicalX(943.0F);
   const float host_y = x11.GuestToHostLogicalY(527.0F);
   EXPECT_FLOAT_EQ(host_x, 943.0F);
   EXPECT_FLOAT_EQ(host_y, 527.0F);
   EXPECT_FLOAT_EQ(x11.HostLogicalToGuestX(host_x), 943.0F);
   EXPECT_FLOAT_EQ(x11.HostLogicalToGuestY(host_y), 527.0F);
+
+  // Wayland wp_viewporter fractional scaling can produce odd buffer extents
+  // (e.g. 1281x721 logical at 1.5x -> 1922x1082 pixels). Per-axis ratio keeps
+  // logical<->pixel mapping exact without 1px rounding drift.
+  const platform::SurfaceCoordinateTransform fractional = {1281, 721, 1922,
+                                                           1082};
+  ASSERT_TRUE(fractional.valid());
+  EXPECT_FLOAT_EQ(fractional.HostLogicalToGuestX(1281.0F), 1922.0F);
+  EXPECT_FLOAT_EQ(fractional.HostLogicalToGuestY(721.0F), 1082.0F);
+  EXPECT_FLOAT_EQ(fractional.GuestToHostLogicalX(1922.0F), 1281.0F);
+  EXPECT_FLOAT_EQ(fractional.GuestToHostLogicalY(1082.0F), 721.0F);
+
+  EXPECT_FLOAT_EQ(platform::ComputeSurfaceDensityScale(1280, 1920), 1.5F);
+  EXPECT_FLOAT_EQ(platform::ComputeSurfaceDensityScale(0, 1920), 1.0F);
+  EXPECT_FLOAT_EQ(platform::ComputeSurfaceDensityScale(1280, 0), 1.0F);
+  EXPECT_FLOAT_EQ(platform::ComputeSurfaceDensityScale(-10, 1920), 1.0F);
 }
 
 TEST_F(RobloxInputRouterTest, RoutesMouseMotionButtonAndVerticalWheel) {

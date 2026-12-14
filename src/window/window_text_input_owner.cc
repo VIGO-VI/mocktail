@@ -211,14 +211,6 @@ bool SdlTextInputBackend::SetArea(const TextInputArea& area) {
                                  &transform.pixel_height)) {
     return false;
   }
-  const float density_scale =
-      (transform.logical_width > 0 && transform.pixel_width > 0)
-          ? static_cast<float>(transform.pixel_width) /
-                static_cast<float>(transform.logical_width)
-          : 1.0F;
-  transform.density_scale =
-      (std::isfinite(density_scale) && density_scale > 0.0F) ? density_scale
-                                                             : 1.0F;
   if (!transform.valid()) {
     return false;
   }

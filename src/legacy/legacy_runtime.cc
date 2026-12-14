@@ -2437,8 +2437,7 @@ float HostDisplayScale() {
       viewport.dpi_scale > 0.0f) {
     return viewport.dpi_scale;
   }
-  return mocktail::runtime::ParseDisplayScale(
-      std::getenv(mocktail::runtime::kDisplayScaleEnvironment));
+  return mocktail::runtime::ReadDisplayScaleFromEnvironment();
 }
 
 jobject BuildDeviceParams(JNIEnv* env) {
@@ -2644,15 +2643,12 @@ jobject BuildPlatformParams(JNIEnv* env, jobject surface, bool is_headless) {
   SetIntField(env, params, "densityDpi",
               mocktail::runtime::DensityDpiFromScale(display_scale));
   SetIntField(env, params, "viewportWidthMm",
-              mocktail::runtime::PixelsToMillimetersAtDesktopDpi(
-                  platform_window.width, display_scale));
+              mocktail::runtime::PixelsToMillimeters(platform_window.width,
+                                                     display_scale));
   SetIntField(env, params, "viewportHeightMm",
-              mocktail::runtime::PixelsToMillimetersAtDesktopDpi(
-                  platform_window.height, display_scale));
-  const mocktail::window::WindowViewportSnapshot viewport =
-      mocktail::window::GetWindowViewportSnapshot();
-  SetFloatField(env, params, "dpiScale",
-                viewport.dpi_scale > 0.0f ? viewport.dpi_scale : display_scale);
+              mocktail::runtime::PixelsToMillimeters(platform_window.height,
+                                                     display_scale));
+  SetFloatField(env, params, "dpiScale", display_scale);
   SetBooleanField(
       env, params, "isKeyboardDevice",
       IsEnabled("MOCKTAIL_KEYBOARD_ENABLED_INTERNAL") ? JNI_TRUE : JNI_FALSE);
@@ -4838,9 +4834,7 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
       setenv(mocktail::runtime::kWindowSizeEnvironment, window_size.c_str(),
              1);
       const float scale =
-          (std::isfinite(viewport.dpi_scale) && viewport.dpi_scale > 0.0f)
-              ? viewport.dpi_scale
-              : 1.0f;
+          mocktail::runtime::SanitizeDisplayScale(viewport.dpi_scale);
       setenv(mocktail::runtime::kDisplayScaleEnvironment,
              std::to_string(scale).c_str(), 1);
       std::cout << "  [window] surface " << window_size << " pixels (logical "

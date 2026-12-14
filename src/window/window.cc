@@ -833,11 +833,7 @@ float QueryWindowDpiScale() {
       SDL_GetWindowSizeInPixels(g_state.sdl_window, &pixel_width,
                                 &pixel_height) &&
       logical_width > 0 && pixel_width > 0) {
-    const float density =
-        static_cast<float>(pixel_width) / static_cast<float>(logical_width);
-    if (std::isfinite(density) && density > 0.0f) {
-      return density;
-    }
+    return platform::ComputeSurfaceDensityScale(logical_width, pixel_width);
   }
   const float scale = SDL_GetWindowPixelDensity(g_state.sdl_window);
   return (std::isfinite(scale) && scale > 0.0f) ? scale : 1.0f;

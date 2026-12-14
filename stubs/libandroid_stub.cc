@@ -550,15 +550,15 @@ int32_t AConfiguration_getScreenSize(AConfiguration*) {
 }
 
 int32_t AConfiguration_getScreenWidthDp(AConfiguration*) {
-  const float scale = mocktail::runtime::ParseDisplayScale(
-      std::getenv(mocktail::runtime::kDisplayScaleEnvironment));
-  return mocktail::runtime::PixelsToDp(MocktailWindowWidth(), scale);
+  return mocktail::runtime::PixelsToDp(
+      MocktailWindowWidth(),
+      mocktail::runtime::ReadDisplayScaleFromEnvironment());
 }
 
 int32_t AConfiguration_getScreenHeightDp(AConfiguration*) {
-  const float scale = mocktail::runtime::ParseDisplayScale(
-      std::getenv(mocktail::runtime::kDisplayScaleEnvironment));
-  return mocktail::runtime::PixelsToDp(MocktailWindowHeight(), scale);
+  return mocktail::runtime::PixelsToDp(
+      MocktailWindowHeight(),
+      mocktail::runtime::ReadDisplayScaleFromEnvironment());
 }
 
 int32_t AConfiguration_getNavHidden(AConfiguration*) {

@@ -287,7 +287,8 @@ jint IntResultForName(const char* name) {
         .height;
   }
   if (std::strcmp(name, "getDensityDpi") == 0) {
-    return 160;
+    return mocktail::runtime::DensityDpiFromScale(
+        mocktail::runtime::ReadDisplayScaleFromEnvironment());
   }
   if (std::strcmp(name, "getApiVersion") == 0 ||
       std::strcmp(name, "getAndroidApiVersion") == 0 ||
@@ -1569,8 +1570,8 @@ jobject MakeDeviceStaticParamsObject() {
     const mocktail::runtime::DisplaySize host_display =
         mocktail::runtime::ParseDisplaySize(
             std::getenv(mocktail::runtime::kDisplaySizeEnvironment));
-    const float display_scale = mocktail::runtime::ParseDisplayScale(
-        std::getenv(mocktail::runtime::kDisplayScaleEnvironment));
+    const float display_scale =
+        mocktail::runtime::ReadDisplayScaleFromEnvironment();
     SetIntFieldRaw(object, "screenWidth", host_display.width);
     SetIntFieldRaw(object, "screenHeight", host_display.height);
     SetIntFieldRaw(object, "screenDensityDpi",
@@ -1579,8 +1580,8 @@ jobject MakeDeviceStaticParamsObject() {
     SetIntFieldRaw(object, "sdkVersion", 33);
     SetFloatFieldRaw(object, "density", display_scale);
     SetFloatFieldRaw(object, "scaledDensity", display_scale);
-    SetFloatFieldRaw(object, "xdpi", 96.0f * display_scale);
-    SetFloatFieldRaw(object, "ydpi", 96.0f * display_scale);
+    SetFloatFieldRaw(object, "xdpi", 160.0f * display_scale);
+    SetFloatFieldRaw(object, "ydpi", 160.0f * display_scale);
   }
   return object;
 }
@@ -1764,8 +1765,8 @@ void EnsureAndroidObjectGraph() {
   const mocktail::runtime::DisplaySize host_display =
       mocktail::runtime::ParseDisplaySize(
           std::getenv(mocktail::runtime::kDisplaySizeEnvironment));
-  const float display_scale = mocktail::runtime::ParseDisplayScale(
-      std::getenv(mocktail::runtime::kDisplayScaleEnvironment));
+  const float display_scale =
+      mocktail::runtime::ReadDisplayScaleFromEnvironment();
   const std::int32_t density_dpi =
       mocktail::runtime::DensityDpiFromScale(display_scale);
   const std::int32_t dp_width =
@@ -1780,8 +1781,8 @@ void EnsureAndroidObjectGraph() {
   SetIntFieldRaw(display_metrics, "densityDpi", density_dpi);
   SetFloatFieldRaw(display_metrics, "density", display_scale);
   SetFloatFieldRaw(display_metrics, "scaledDensity", display_scale);
-  SetFloatFieldRaw(display_metrics, "xdpi", 96.0f * display_scale);
-  SetFloatFieldRaw(display_metrics, "ydpi", 96.0f * display_scale);
+  SetFloatFieldRaw(display_metrics, "xdpi", 160.0f * display_scale);
+  SetFloatFieldRaw(display_metrics, "ydpi", 160.0f * display_scale);
   const PlatformIdentity identity =
       CurrentVM() != nullptr ? CurrentVM()->GetPlatformIdentitySnapshot()
                              : PlatformIdentity{};
@@ -4149,8 +4150,8 @@ jobject CreateAndroidConfiguration(JNIEnv* env) {
   const PlatformIdentity identity =
       CurrentVM() != nullptr ? CurrentVM()->GetPlatformIdentitySnapshot()
                              : PlatformIdentity{};
-  const float display_scale = mocktail::runtime::ParseDisplayScale(
-      std::getenv(mocktail::runtime::kDisplayScaleEnvironment));
+  const float display_scale =
+      mocktail::runtime::ReadDisplayScaleFromEnvironment();
   const mocktail::runtime::DisplaySize config_window =
       mocktail::runtime::ParseDisplaySize(
           std::getenv(mocktail::runtime::kWindowSizeEnvironment));

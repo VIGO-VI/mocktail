@@ -62,19 +62,17 @@ struct QuitEvent {};
 // Roblox's native surface, pointer, and TextBox geometry operate in physical
 // surface pixels (matching ANativeWindow / SurfaceView). SDL exposes pointer
 // positions in logical window coordinates, while Vulkan/GLES present to the
-// pixel-sized drawable. Keep all three spaces in one value so input, IME
-// placement and same-surface overlays use exact inverse transforms.
+// pixel-sized drawable. Keep both spaces in one value so input, IME placement
+// and same-surface overlays use exact inverse transforms.
 struct SurfaceCoordinateTransform {
   int32_t logical_width = 0;
   int32_t logical_height = 0;
   int32_t pixel_width = 0;
   int32_t pixel_height = 0;
-  float density_scale = 1.0F;
 
   bool valid() const {
     return logical_width > 0 && logical_height > 0 && pixel_width > 0 &&
-           pixel_height > 0 && std::isfinite(density_scale) &&
-           density_scale > 0.0F;
+           pixel_height > 0;
   }
 
   float guest_width() const {
@@ -107,6 +105,17 @@ struct SurfaceCoordinateTransform {
                    : coordinate;
   }
 };
+
+// Derives surface pixel density from the physical-to-logical width ratio.
+inline float ComputeSurfaceDensityScale(int32_t logical_width,
+                                        int32_t pixel_width) {
+  if (logical_width <= 0 || pixel_width <= 0) {
+    return 1.0F;
+  }
+  const float density =
+      static_cast<float>(pixel_width) / static_cast<float>(logical_width);
+  return (std::isfinite(density) && density > 0.0F) ? density : 1.0F;
+}
 
 struct WindowResizedEvent {
   int logical_width = 0;
